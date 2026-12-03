@@ -55,7 +55,7 @@ async function direct(draft){
  if(!accepted)throw Error('Regieblock '+(offset+1)+' fehlgeschlagen: '+lastError);
  }
  draft.forEach((s,i)=>{const p=plan[i];if(vision)s.image=p.imageIndex;s.imagePrompt=p.imagePrompt||'';s.direction=[p.description,vision?'Bildinhalt: '+inventory[s.image].description:'',p.animationPrompt,p.camera,p.transition].filter(Boolean).join('\n');});
- log('Regieantwort validiert: '+plan.length+' Szenen · Gemini+' · '+new Set(draft.map(s=>s.image)).size+' unterschiedliche Bilder. Inhaltliche Qualität bitte in der Timeline prüfen.');
+ log('Regieantwort validiert: '+plan.length+' Szenen · Gemini · '+new Set(draft.map(s=>s.image)).size+' unterschiedliche Bilder. Inhaltliche Qualität bitte in der Timeline prüfen.');
 }
 async function unusedEditImage(s){if(!confirm('Referenzbild und Regie an Bildanbieter senden? Kosten möglich.'))return;const ref=assets[s.image];const cv=document.createElement('canvas');cv.width=ref.im.width;cv.height=ref.im.height;cv.getContext('2d').drawImage(ref.im,0,0);const blob=await new Promise(r=>cv.toBlob(r,'image/png'));const form=new FormData();form.append('image',blob,'reference.png');form.append('model',$('imodel').value);form.append('prompt','Preserve identity and visual continuity. '+$('brief').value+' Scene: '+(s.direction||s.text));const r=await request('/images/edits',form,false);const item=r.data?.[0];if(!item?.b64_json&&!item?.url)throw Error('Keine Bilddaten erhalten');const im=new Image();im.crossOrigin='anonymous';im.src=item.b64_json?'data:image/png;base64,'+item.b64_json:item.url;await im.decode();s.image=assets.length;assets.push({im,name:'KI-Szene '+(s.image+1),tags:s.direction||s.text});status('KI-Szenenbild hinzugefügt.');}
 
