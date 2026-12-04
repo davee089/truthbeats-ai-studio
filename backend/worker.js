@@ -1,4 +1,4 @@
-const VERSION="1.6";
+const VERSION="1.7";
 const API="https://generativelanguage.googleapis.com/v1beta";
 const headers={"Content-Type":"application/json","Access-Control-Allow-Origin":"https://davee089.github.io","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type, Authorization, X-Studio-Token","Cache-Control":"no-store"};
 const reply=(data,status=200)=>new Response(JSON.stringify(data),{status,headers});
@@ -38,10 +38,14 @@ export default {async fetch(request,env){
  const parts=[{text:prompt}];for(const m of media){if(!["audio/wav","audio/mpeg","image/jpeg","image/png","image/webp"].includes(m.mimeType)||typeof m.data!=="string")return reply({error:"Invalid media"},400);parts.push({inlineData:{mimeType:m.mimeType,data:m.data.replace(/^data:[^,]+,/,"")}});}
  const auth={"x-goog-api-key":env.GEMINI_API_KEY,"Content-Type":"application/json"};
  let model=env.GEMINI_MODEL||"gemini-3.5-flash-lite";
- const generate=async()=>fetch(API+"/models/"+model.replace(/^models\//,"")+":generateContent",{method:"POST",headers:auth,body:JSON.stringify({contents:[{role:"user",parts}],generationConfig:{temperature:0.1,maxOutputTokens:8192,responseMimeType:"application/json",responseSchema:align?alignmentSchema:storyboardSchema}}),signal:AbortSignal.timeout(100000)});
- let response=await generate();
- if(response.status===404){const list=await fetch(API+"/models",{headers:auth});if(list.ok){const models=(await list.json()).models||[];const m=models.find(x=>/flash/.test(x.name)&&! /preview|image|tts|live|embedding/.test(x.name)&&x.supportedGenerationMethods?.includes("generateContent"));if(m){model=m.name;response=await generate();}}}
- if(!response.ok)return reply({error:"Gemini request failed",geminiStatus:response.status,model},502);
+ const generate=async()=>fetch(API+"/models/"+model.replace(/^models\//,"")+":generateContent",{method:"POST",headers:auth,body:JSON.stringify({contents:[{role:"user",parts}],generationConfig:{temperature:0.1,maxOutputTokens:8192,responseMimeType:"application/json",responseSchema:align?alignmentSchema:storyboardSchema}}),signal:AbortSignal.timeout(25000)});
+ const attempted=[];let response;const deadline=Date.now()+85000;
+ const run=async()=>{attempted.push(model);try{return await generate();}catch(e){return new Response(null,{status:503});}};
+ response=await run();
+ if([404,429,500,502,503,504].includes(response.status)){
+ let alternatives=[];try{const list=await fetch(API+"/models",{headers:auth,signal:AbortSignal.timeout(8000)});if(list.ok){alternatives=((await list.json()).models||[]).filter(x=>/flash/.test(x.name)&&!/preview|image|tts|live|embedding|experimental/.test(x.name)&&x.supportedGenerationMethods?.includes("generateContent")).map(x=>x.name.replace(/^models\//,"")).filter(x=>x!==model.replace(/^models\//,""));}}catch{}
+ for(const next of [model,...alternatives.slice(0,2)]){if(Date.now()>deadline-27000||![404,429,500,502,503,504].includes(response.status))break;if(next===model&&response.status===404)continue;await new Promise(r=>setTimeout(r,1500));model=next;response=await run();}}
+ if(!response.ok)return reply({error:"Gemini request failed",geminiStatus:response.status,model,attempted},502);
  const data=await response.json();const candidate=data.candidates?.[0];const output=candidate?.content?.parts?.filter(x=>!x.thought).map(x=>x.text||"").join("")||"";
  let parsed;try{parsed=JSON.parse(output);}catch{return reply({error:"Invalid structured Gemini response",finishReason:candidate?.finishReason,model},502);}
  if(align){const ids=new Set(lines.map(x=>x.lineId));let prev=0;if(!Array.isArray(parsed.segments)||parsed.segments.some(x=>{const bad=!ids.has(x.lineId)||!Number.isFinite(x.start)||!Number.isFinite(x.end)||x.start<0||x.start<prev-.15||x.end<=x.start||x.end>duration+.15;prev=x.end;return bad;}))return reply({error:"Invalid alignment timestamps"},502);return reply({success:true,model,segments:parsed.segments});}
